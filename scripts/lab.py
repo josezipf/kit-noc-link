@@ -91,8 +91,9 @@ def prov_enlaces():
 
 
 def msp_links():
+    # contratado em Mbps: "500" (simétrico) ou "300/100" (download/upload)
     return [{"n": n, "host": host, "suffix": int(suffix), "descricao": desc, "nome": desc.split(" - ")[0].strip(),
-             "contratado": int(contratado), "perfil": perfil, "operadora": operadora, "local": local, "kind": "fw",
+             "contratado": int(contratado.split("/")[0]), "contratado_up": int(contratado.split("/")[-1]), "perfil": perfil, "operadora": operadora, "local": local, "kind": "fw",
              "service": host.lower()}
             for n, (host, suffix, desc, contratado, perfil, operadora, local) in enumerate(read_csv("msp/links.csv"), 1)]
 
@@ -132,6 +133,17 @@ def compose(*args, capture=False, check=True, timeout=None, kits=None):
         profiles += ["--profile", kit]
     return run(["docker", "compose", "--env-file", str(ENV_PATH), "-p", PROJECT,
                 "-f", str(ROOT / "compose.yaml"), *profiles, *args], capture=capture, check=check, timeout=timeout)
+
+
+def operadora_em_dia():
+    """A OPERADORA sobe 2 servidores iperf3 por link só quando inicia: link novo no msp/links.csv ficaria sem tráfego.
+    Se faltar servidor (o container não foi recriado), reinicia a operadora."""
+    esperado = 2 * len(msp_links())
+    r = dexec("operadora", "sh", "-c", "pgrep -x iperf3 | wc -l")
+    atual = int((r.stdout or "0").strip() or 0) if r.returncode == 0 else esperado
+    if atual < esperado:
+        say(f"  Links novos no msp/links.csv: reiniciando a OPERADORA ({atual} de {esperado} servidores de tráfego).")
+        compose("restart", "operadora", capture=True)
 
 
 def dexec(service, *cmd, check=False, timeout=20):
@@ -434,6 +446,12 @@ def mbps_macro(mbps):
     return f"{mbps // 1000}G" if mbps >= 1000 and mbps % 1000 == 0 else f"{mbps}M"
 
 
+def banda_txt(link):
+    """Banda do nome visível: "500M" ou, se o upload for diferente, "300M/100M" (download/upload)."""
+    down, up = link["contratado"], link["contratado_up"]
+    return mbps_macro(down) if up == down else f"{mbps_macro(down)}/{mbps_macro(up)}"
+
+
 def provision(api, env, kits):
     community = [{"macro": "{$SNMP_COMMUNITY}", "value": env["LAB_SNMP_COMMUNITY"], "description": "Community SNMP v2c do laboratório"}]
     tpl = import_templates(api, kits)
@@ -452,19 +470,20 @@ def provision(api, env, kits):
                 raise LabError(f"{link['host']}: não achei a interface wan1 via SNMP para ajustar o {{$INDEX}}.")
             # valor exato em bps: nas expressões do Zabbix o sufixo M vale 1024*1024 (400M = 419 Mbps)
             warn = str(link["contratado"] * 8 // 10 * 1_000_000)
+            warn_up = str(link["contratado_up"] * 8 // 10 * 1_000_000)
             macros = community + [
                 {"macro": "{$INDEX}", "value": str(index), "description": "ifIndex da wan1 (descoberto com snmpwalk IF-MIB::ifName)"},
                 {"macro": "{$INTERFACE}", "value": "wan1", "description": "Nome da interface WAN"},
                 {"macro": "{$BANDA_WARN_DOWN}", "value": warn, "description": f"80% de {link['contratado']} Mbps contratados"},
-                {"macro": "{$BANDA_WARN_UP}", "value": warn, "description": f"80% de {link['contratado']} Mbps contratados"},
+                {"macro": "{$BANDA_WARN_UP}", "value": warn_up, "description": f"80% de {link['contratado_up']} Mbps contratados (upload)"},
                 # opcionais, só para os dashboards (não são do template): operadora e cidade (mapa)
                 {"macro": "{$OPERADORA}", "value": link["operadora"], "description": "Operadora do link (dashboards NOTO)"},
                 {"macro": "{$LOCAL}", "value": link["local"], "description": "Cidade - UF (mapa dos dashboards NOTO)"},
             ]
             # nome visível no padrão "Cliente | banda": é de onde o dashboard tira a banda contratada
-            visible = f"{link['descricao'].split(' - ')[0].strip()} | {mbps_macro(link['contratado'])}"
+            visible = f"{link['descricao'].split(' - ')[0].strip()} | {banda_txt(link)}"
             hosts[link["host"]] = ensure_host(api, link["host"], visible, groups[GROUP_MSP], snmp_interface(fw_ip(env, link)), macros,
-                                              [{"tag": "kit", "value": "noc"}, {"tag": "contratado", "value": f"{link['contratado']}M"}],
+                                              [{"tag": "kit", "value": "noc"}, {"tag": "contratado", "value": banda_txt(link)}],
                                               link["descricao"], tpl[TPL_LINK])
         for vpn in msp_vpns():
             # NOTO - VPN como veio: só ping (Download/Upload do template vêm desativados)
@@ -615,13 +634,13 @@ def check_collection(env, kits):
             ok &= good
             detail = "sem resposta (esperado: cenário fail)" if expected_down and not name else \
                      (f"wan1 = ifIndex {index}" if name else "sem resposta")
-            say(f"  {'OK ' if good else 'ERRO'} {link['host']:<16} SNMP {fw_ip(env, link):<14} {detail}")
+            say(f"  {'OK ' if good else 'ERRO'} {link['host']:<19} SNMP {fw_ip(env, link):<14} {detail}")
         for vpn in msp_vpns():
             expected_down = "fail" in (scen.get(vpn["service"], {}).get("tipo"), scen.get(vpn["fw"]["service"], {}).get("tipo"))
             alive = ping(vpn["ip"])
             good = alive != expected_down
             ok &= good
-            say(f"  {'OK ' if good else 'ERRO'} {vpn['host']:<16} ping {vpn['ip']:<14} "
+            say(f"  {'OK ' if good else 'ERRO'} {vpn['host']:<19} ping {vpn['ip']:<14} "
                 f"{'sem resposta (esperado: cenário fail)' if expected_down else ('túnel ok' if alive else 'sem resposta')}")
     return ok
 
@@ -1025,6 +1044,8 @@ def cmd_up(args):
     say("Construindo a imagem dos nós e subindo os containers...")
     compose("build", "noc")   # uma imagem para todos os nós: construir por serviço gera IDs diferentes e recria tudo
     compose("up", "-d", "--remove-orphans")
+    if "msp" in kits:
+        operadora_em_dia()
     # cenários saem durante o cadastro (precisa do SNMP) e voltam no fim
     for link in targets(kits):
         with contextlib.suppress(LabError):
@@ -1082,14 +1103,14 @@ def human_bps(value):
 def msp_overview(api):
     state = read_state()
     say("Links MSP (últimos valores no Zabbix):")
-    say(f"  {'LINK':<16} {'CONTRATO':>8} {'DOWNLOAD':>11} {'USO':>5} {'UPLOAD':>11} {'PERDA':>6} {'LAT.':>8}  CENÁRIO")
+    say(f"  {'LINK':<19} {'CONTRATO':>9} {'DOWNLOAD':>11} {'USO':>5} {'UPLOAD':>11} {'PERDA':>6} {'LAT.':>8}  CENÁRIO")
     for link in msp_links():
         hostid = state.get("hosts", {}).get(link["host"])
         values = {i["key_"]: i["lastvalue"] for i in item_values(api, [hostid])} if hostid else {}
         down = float(values.get("net.if.in.linkprincipal") or 0)
         use = 100 * down / (link["contratado"] * 1e6)
         alive = values.get("icmpping") == "1"
-        say(f"  {link['host']:<16} {link['contratado']:>5} M {human_bps(down):>11} {use:>4.0f}% "
+        say(f"  {link['host']:<19} {banda_txt(link):>9} {human_bps(down):>11} {use:>4.0f}% "
             f"{human_bps(values.get('net.if.out.linkprincipal')):>11} "
             f"{float(values.get('icmppingloss') or 0):>5.0f}% {float(values.get('icmppingsec') or 0):>6.1f}ms  "
             f"{describe(state.get('cenarios', {}).get(link['service'], {}))}{'' if alive else '  [sem ping]'}")
@@ -1257,11 +1278,11 @@ def cmd_producao(args):
     if "msp" in kits:
         say()
         say("Kit NOC · template NOTO - LINK INTERNET · interface SNMP no IP abaixo, community {$SNMP_COMMUNITY}")
-        say(f"  {'HOST':<16} {'IP':<14} {'NOME VISÍVEL':<22} {'{$INDEX}':<9} {'{$INTERFACE}':<13} {'{$OPERADORA}':<15} {'{$LOCAL}'}")
+        say(f"  {'HOST':<19} {'IP':<14} {'NOME VISÍVEL':<28} {'{$INDEX}':<9} {'{$INTERFACE}':<13} {'{$OPERADORA}':<15} {'{$LOCAL}'}")
         for link in msp_links():
             idx = wan_index(env, link)
-            visivel = f"{link['descricao'].split(' - ')[0].strip()} | {mbps_macro(link['contratado'])}"
-            say(f"  {link['host']:<16} {fw_ip(env, link):<14} {visivel:<22} {str(idx or '?'):<9} {'wan1':<13} "
+            visivel = f"{link['descricao'].split(' - ')[0].strip()} | {banda_txt(link)}"
+            say(f"  {link['host']:<19} {fw_ip(env, link):<14} {visivel:<28} {str(idx or '?'):<9} {'wan1':<13} "
                 f"{link['operadora']:<15} {link['local']}")
         say("  {$BANDA_WARN_DOWN} / {$BANDA_WARN_UP}: 80% do contratado em bps (ex.: 500M -> 400000000)")
         say("  {$INDEX}: confirme com ./lab.sh snmpwalk <HOST> (a linha da wan1)")

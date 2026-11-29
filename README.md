@@ -99,6 +99,8 @@ publicadas só em `127.0.0.1`. Para abrir na rede: `LAB_BIND=0.0.0.0 ./lab.sh up
                          │
                          └─ internet ─┬─ OPERADORA (ponta remota do tráfego)          (Kit NOC)
                                       ├─ FW-INDUSTRIA-A / FW-ESCOLA-C / FW-FILIAL-NORTE / FW-CLINICA-H  wan1
+                                      ├─ FW-HOTEL-MAR / FW-LOJA-CENTRO / FW-ESCRITORIO-B / FW-DISTRIBUIDORA-D
+                                      ├─ FW-FARMACIA-F / FW-AGRO-J
                                       └─ VPNs até a LAN de cada FW
 ```
 
@@ -165,7 +167,7 @@ Enlaces: `transito-a`, `transito-b`, `ix`, `borda-bng`, `bng-agregacao`, `uplink
 
 ## Kit NOC (MSP)
 
-Os 4 firewalls usam o template **NOTO - LINK INTERNET** importado **sem nenhuma alteração**
+Os 10 firewalls usam o template **NOTO - LINK INTERNET** importado **sem nenhuma alteração**
 (`msp/templates/template_internet_vpn.yaml`; o `lab.sh` confere o MD5 antes de importar).
 Só macros **de host** são ajustadas:
 
@@ -173,11 +175,11 @@ Só macros **de host** são ajustadas:
 |---|---|
 | `{$INDEX}` | ifIndex da `wan1` (descoberto automaticamente a cada `up`) |
 | `{$INTERFACE}` | `wan1` |
-| `{$BANDA_WARN_DOWN}` / `{$BANDA_WARN_UP}` | 80% do contratado, em bps exatos |
+| `{$BANDA_WARN_DOWN}` / `{$BANDA_WARN_UP}` | 80% do contratado (download / upload), em bps exatos |
 | `{$OPERADORA}` / `{$LOCAL}` | só para os dashboards Kit NOC (não são do template), vêm de `msp/links.csv` |
 
 ### VPNs (template NOTO - VPN)
-4 túneis fictícios (`msp/vpns.csv`) no template **NOTO - VPN**, do mesmo arquivo e também sem
+6 túneis fictícios (`msp/vpns.csv`) no template **NOTO - VPN**, do mesmo arquivo e também sem
 alteração. O Zabbix pinga a LAN do cliente (`lan1` do FW, ex.: `192.168.10.1`) **através da WAN
 do FW**: se o link cai, a VPN cai junto, como na vida real. Download/Upload do template vêm
 desativados e continuam assim. Macros de host opcionais: `{$VPN_TIPO}` e `{$VPN_CRIPTO}`.
@@ -208,6 +210,17 @@ minuto conforme o perfil do link em `msp/links.csv`:
 | FW-ESCOLA-C | 200 Mbps | `limite` | 85 a 92% o tempo todo |
 | FW-FILIAL-NORTE | 100 Mbps | `acima` | 106 a 114% (acima do contratado) |
 | FW-CLINICA-H | 300 Mbps | `baixo` | 10 a 20% |
+| FW-HOTEL-MAR | 400 Mbps | `alto` | 30% de madrugada, pico ~78% no meio do dia |
+| FW-LOJA-CENTRO | 50 Mbps | `parado` | ~1% (link quase sem uso: aparece como "Ocioso" no Capacidade) |
+| FW-ESCRITORIO-B | 300/100 Mbps | `comercial` | banda **assimétrica**: nome visível `Escritorio B \| 300M/100M` |
+| FW-DISTRIBUIDORA-D | 600 Mbps | `alto` | 30% de madrugada, pico ~78% no meio do dia |
+| FW-FARMACIA-F | 200 Mbps | `comercial` | 10% de madrugada, pico ~68% no meio do dia |
+| FW-AGRO-J | 150/50 Mbps | `alto` | banda assimétrica, pico ~78% |
+
+Na coluna `contratado_mbps` do `msp/links.csv`, `300/100` quer dizer 300 Mbps de download e 100 Mbps de upload:
+o lab coloca `| 300M/100M` no nome visível, calcula `{$BANDA_WARN_UP}` pelo upload e gera o upload proporcional.
+Operadoras com mais de um link (Rede Alfa, Conecta Norte, NetSul Fibra, Via Brasil Telecom) permitem ver a
+"queda simultânea" do dashboard de incidentes (`./lab.sh fail industria` + `./lab.sh fail clinica`).
 
 O "dia" do lab dura **1 hora** (`LAB_DIA_SEGUNDOS=3600` no `.env`), para a curva aparecer numa
 gravação. Para horário real use `86400` e rode `./lab.sh up`.
@@ -318,6 +331,27 @@ só importa o JSON e escolhe o datasource.
 * **Diagnóstico do link** (TOP CONSUMO): o botão aparece em link offline, com uso > 85% ou perda.
   Explica o problema em texto: offline, acima do contratado, perda, latência, banda não informada.
 * O dashboard **Kit NOC** também passou a filtrar pelas tags, para não misturar as VPNs.
+
+## Dashboards Kit NOC novos (08 a 14)
+
+Mesma leitura do template NOTO - LINK INTERNET (e das macros `{$OPERADORA}` / `{$LOCAL}`), cada um com uma ideia ou estilo:
+
+| Pasta | O que mostra |
+|---|---|
+| `08 - VISÃO GERAL` | tela única de NOC: KPIs, tabela com operadora, utilização, disponibilidade e status, tráfego, saúde (rosca), top utilização e ações |
+| `09 - QUALIDADE DA CONEXÃO` | nota MOS (voz/vídeo) estimada pela latência, jitter e perda do ping (modelo E, ITU-T G.107), faixa de qualidade no tempo |
+| `10 - CAPACIDADE E UPGRADE` | 95º percentil x contratado, horas acima do limite, perfil por hora do dia e plano sugerido (upgrade / ocioso) |
+| `11 - OPERADORAS E INCIDENTES` | quedas com duração, MTTR, ranking das operadoras e quedas simultâneas da mesma operadora |
+| `12 - PAINEL DE AEROPORTO` | quadro de partidas com letras que viram (para TV): cada link é um voo |
+| `13 - RELATÓRIO DO CLIENTE` | tema claro, um link por vez, resumo escrito automaticamente e botão para imprimir / salvar PDF |
+| `14 - COCKPIT` | velocímetros (download no ponteiro, upload no arco), luzes de aviso e mostradores digitais |
+
+Os de 7 dias (10, 11 e 13) leem o **histórico** (`useTrends` desligado): o `icmpping` do template não tem trends.
+
+Todos os dashboards Kit NOC (01 a 05 e 08 a 14) trazem no cabeçalho: menu **Dashboard** (troca de tela mantendo
+grupo, período e modo TV), grupo, período, atualização e botão de **tela cheia**. No modo TV (`?kiosk`) a tela
+cabe sem rolagem: se a janela for menor que 1920×1080 (navegador sem F11), o dashboard reduz sozinho até caber.
+Para girar os dashboards numa TV, use uma **Playlist** do Grafana (*Dashboards → Playlists*).
 
 ## Dashboards do Kit Provedor
 

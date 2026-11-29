@@ -264,6 +264,54 @@ services:
     networks:
       internet: {ipv4_address: "${LAB_NET_PREFIX}.4.14"}
 
+  fw-hotel-mar:
+    <<: *node
+    profiles: [msp]
+    hostname: FW-HOTEL-MAR
+    environment: {LAB_ROLE: fw, LAB_DIA_SEGUNDOS: "${LAB_DIA_SEGUNDOS:-3600}", LAB_NET_PREFIX: "${LAB_NET_PREFIX}", LAB_IP: "${LAB_NET_PREFIX}.4.15", LAB_LAN_OCTET: "50", LAB_SNMP_COMMUNITY: "${LAB_SNMP_COMMUNITY}", LAB_LOCATION: "FW-HOTEL-MAR - cliente MSP"}
+    networks:
+      internet: {ipv4_address: "${LAB_NET_PREFIX}.4.15"}
+
+  fw-loja-centro:
+    <<: *node
+    profiles: [msp]
+    hostname: FW-LOJA-CENTRO
+    environment: {LAB_ROLE: fw, LAB_DIA_SEGUNDOS: "${LAB_DIA_SEGUNDOS:-3600}", LAB_NET_PREFIX: "${LAB_NET_PREFIX}", LAB_IP: "${LAB_NET_PREFIX}.4.16", LAB_LAN_OCTET: "60", LAB_SNMP_COMMUNITY: "${LAB_SNMP_COMMUNITY}", LAB_LOCATION: "FW-LOJA-CENTRO - cliente MSP"}
+    networks:
+      internet: {ipv4_address: "${LAB_NET_PREFIX}.4.16"}
+
+  fw-escritorio-b:
+    <<: *node
+    profiles: [msp]
+    hostname: FW-ESCRITORIO-B
+    environment: {LAB_ROLE: fw, LAB_DIA_SEGUNDOS: "${LAB_DIA_SEGUNDOS:-3600}", LAB_NET_PREFIX: "${LAB_NET_PREFIX}", LAB_IP: "${LAB_NET_PREFIX}.4.17", LAB_LAN_OCTET: "70", LAB_SNMP_COMMUNITY: "${LAB_SNMP_COMMUNITY}", LAB_LOCATION: "FW-ESCRITORIO-B - cliente MSP"}
+    networks:
+      internet: {ipv4_address: "${LAB_NET_PREFIX}.4.17"}
+
+  fw-distribuidora-d:
+    <<: *node
+    profiles: [msp]
+    hostname: FW-DISTRIBUIDORA-D
+    environment: {LAB_ROLE: fw, LAB_DIA_SEGUNDOS: "${LAB_DIA_SEGUNDOS:-3600}", LAB_NET_PREFIX: "${LAB_NET_PREFIX}", LAB_IP: "${LAB_NET_PREFIX}.4.18", LAB_LAN_OCTET: "80", LAB_SNMP_COMMUNITY: "${LAB_SNMP_COMMUNITY}", LAB_LOCATION: "FW-DISTRIBUIDORA-D - cliente MSP"}
+    networks:
+      internet: {ipv4_address: "${LAB_NET_PREFIX}.4.18"}
+
+  fw-farmacia-f:
+    <<: *node
+    profiles: [msp]
+    hostname: FW-FARMACIA-F
+    environment: {LAB_ROLE: fw, LAB_DIA_SEGUNDOS: "${LAB_DIA_SEGUNDOS:-3600}", LAB_NET_PREFIX: "${LAB_NET_PREFIX}", LAB_IP: "${LAB_NET_PREFIX}.4.19", LAB_LAN_OCTET: "90", LAB_SNMP_COMMUNITY: "${LAB_SNMP_COMMUNITY}", LAB_LOCATION: "FW-FARMACIA-F - cliente MSP"}
+    networks:
+      internet: {ipv4_address: "${LAB_NET_PREFIX}.4.19"}
+
+  fw-agro-j:
+    <<: *node
+    profiles: [msp]
+    hostname: FW-AGRO-J
+    environment: {LAB_ROLE: fw, LAB_DIA_SEGUNDOS: "${LAB_DIA_SEGUNDOS:-3600}", LAB_NET_PREFIX: "${LAB_NET_PREFIX}", LAB_IP: "${LAB_NET_PREFIX}.4.20", LAB_LAN_OCTET: "100", LAB_SNMP_COMMUNITY: "${LAB_SNMP_COMMUNITY}", LAB_LOCATION: "FW-AGRO-J - cliente MSP"}
+    networks:
+      internet: {ipv4_address: "${LAB_NET_PREFIX}.4.20"}
+
 networks:
   backend:
     ipam: {config: [{subnet: "${LAB_NET_PREFIX}.0.0/24"}]}
