@@ -28,10 +28,35 @@ Sem os dashboards, o lab sobe normalmente e o Zabbix coleta tudo; o Grafana já 
 
 ## Instalar numa máquina nova (Ubuntu 24.04)
 
-Testado numa VM Ubuntu 24.04 zerada (4 vCPU, 8 GB de RAM).
+**Antes de tudo: uma máquina Linux Ubuntu 24.04 zerada.** Pode ser uma VM (VirtualBox, Proxmox, VMware...)
+ou uma VPS, com **4 vCPU, 8 GB de RAM e 15 GB livres**. Zerada quer dizer só o sistema instalado: nada de
+Zabbix, Grafana, banco de dados, servidor web ou outro Docker na mesma máquina. Outro serviço disputa porta,
+memória e disco com o monitoramento. Se você nunca instalou um Linux, veja a aula de instalação do Ubuntu
+na plataforma do curso.
 
 ```bash
-# 1. Docker Engine + Compose (repositório oficial da Docker)
+git clone https://github.com/josezipf/kit-noc-link.git
+cd kit-noc-link
+./lab.sh instalar      # Docker + Compose via Ansible; pede a senha do sudo
+# se ele pedir, saia e entre de novo na sessão (ou: newgrp docker)
+./lab.sh up --msp      # Kit NOC (MSP)
+```
+
+O `./lab.sh instalar`:
+1. confere se é Ubuntu 24.04 e se a máquina está zerada (portas do kit livres, nenhum Zabbix, Grafana,
+   banco ou servidor web instalado, memória, processadores e disco). Se achar algo, mostra e pergunta antes de seguir;
+2. instala o Ansible (`ansible-core`, do repositório do Ubuntu), se ainda não tiver;
+3. roda o playbook [`ansible/docker.yml`](ansible/docker.yml): repositório oficial da Docker, Docker Engine,
+   Compose e Buildx, serviço ligado e o seu usuário no grupo `docker`. Ele para com uma explicação se encontrar
+   outra instalação de Docker (pacote `docker.io`, snap...).
+
+É idempotente: pode rodar de novo quando quiser, só muda o que faltar (na segunda vez termina com `changed=0`).
+O mesmo playbook prepara uma VPS remota a partir da sua máquina:
+`ansible-playbook -i 'IP_DA_VPS,' -u USUARIO -b -K ansible/docker.yml -e usuario=USUARIO`.
+
+<details><summary>Sem Ansible: os mesmos passos à mão</summary>
+
+```bash
 sudo apt-get update && sudo apt-get install -y ca-certificates curl git python3
 sudo install -m 0755 -d /etc/apt/keyrings
 sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
@@ -40,18 +65,14 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
   | sudo tee /etc/apt/sources.list.d/docker.list
 sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 sudo usermod -aG docker $USER      # depois saia e entre de novo na sessão (ou: newgrp docker)
-
-# 2. O lab
-git clone https://github.com/josezipf/kit-noc-link.git
-cd kit-noc-link
-./lab.sh up --msp                  # Kit NOC (MSP)
 ```
+</details>
 
 * **VM ou servidor (acessar o Grafana de outro computador):** na primeira vez, suba com
   `LAB_BIND=0.0.0.0 ./lab.sh up --msp`. Se já subiu, troque `LAB_BIND=0.0.0.0` no arquivo `.env`
   e rode o `./lab.sh up` de novo. O `lab.sh` mostra o endereço com o IP da máquina. Sem isso, as
   portas ficam só em `127.0.0.1` (acesso apenas na própria máquina).
-* **Disco:** reserve ~10 GB livres (imagens + banco). O instalador do Ubuntu costuma usar só metade
+* **Disco:** reserve ~15 GB livres (imagens + banco). O instalador do Ubuntu costuma usar só metade
   do disco no LVM; para usar o resto: `sudo lvextend -r -l +100%FREE /dev/ubuntu-vg/ubuntu-lv`.
 
 ## Subir o lab

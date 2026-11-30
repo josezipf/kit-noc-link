@@ -1,0 +1,102 @@
+# Kit NOC · prepara um Ubuntu 24.04 zerado para o lab e para a produção.
+# Idempotente: pode rodar quantas vezes quiser; o que já estiver certo fica como está.
+#
+# Na própria máquina (é o que o ./lab.sh instalar faz):
+#   sudo ansible-playbook -i localhost, -c local ansible/docker.yml -e usuario=$USER
+# Numa VPS ou servidor remoto (a partir da sua máquina):
+#   ansible-playbook -i 'IP_DO_SERVIDOR,' -u USUARIO -b -K ansible/docker.yml -e usuario=USUARIO
+- name: Kit NOC · Docker Engine + Compose
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    usuario: "{{ ansible_env.SUDO_USER | default(ansible_user_id) }}"
+    pacotes_base: [ca-certificates, curl, git, python3]
+    pacotes_docker: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]
+    # Instalações de Docker que não são a oficial: numa máquina zerada nenhuma delas existe.
+    conflitos: [docker.io, docker-doc, docker-compose, docker-compose-v2, podman-docker, containerd, runc]
+    arquitetura: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] | default(ansible_architecture) }}"
+
+  tasks:
+    - name: Confere o sistema (Ubuntu 24.04)
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_distribution_version == "24.04"
+        fail_msg: >-
+          O Kit NOC foi testado no Ubuntu 24.04 e este sistema é {{ ansible_distribution }} {{ ansible_distribution_version }}.
+          Use uma VM ou VPS com Ubuntu 24.04 zerado.
+        success_msg: "Ubuntu 24.04: ok"
+
+    - name: Lista os pacotes instalados
+      ansible.builtin.package_facts:
+
+    - name: Procura o Docker instalado pelo snap
+      ansible.builtin.command: snap list docker
+      register: snap_docker
+      changed_when: false
+      failed_when: false
+
+    - name: Confere que não há outra instalação de Docker
+      ansible.builtin.assert:
+        that:
+          - conflitos | select('in', ansible_facts.packages) | list | length == 0
+          - snap_docker.rc != 0
+        fail_msg: >-
+          Esta máquina já tem outra instalação de Docker
+          ({{ (conflitos | select('in', ansible_facts.packages) | list + (['snap docker'] if snap_docker.rc == 0 else [])) | join(', ') }}).
+          O Kit NOC precisa de uma VM ou VPS com Ubuntu 24.04 zerado. Use uma máquina nova.
+        success_msg: "Nenhuma instalação de Docker conflitante: ok"
+
+    - name: Pacotes básicos
+      ansible.builtin.apt:
+        name: "{{ pacotes_base }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Repositório oficial da Docker
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: [deb]
+        uris: https://download.docker.com/linux/ubuntu
+        suites: ["{{ ansible_distribution_release }}"]
+        components: [stable]
+        architectures: ["{{ arquitetura }}"]
+        signed_by: https://download.docker.com/linux/ubuntu/gpg
+      register: repo_docker
+
+    - name: Docker Engine, Compose e Buildx
+      ansible.builtin.apt:
+        name: "{{ pacotes_docker }}"
+        state: present
+        update_cache: "{{ repo_docker is changed }}"
+
+    - name: Serviço do Docker ligado e iniciando com a máquina
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Usuário {{ usuario }} no grupo docker
+      ansible.builtin.user:
+        name: "{{ usuario }}"
+        groups: docker
+        append: true
+      register: grupo_docker
+
+    - name: Confere o Docker
+      ansible.builtin.command: docker version --format '{{ "{{" }}.Server.Version{{ "}}" }}'
+      register: docker_versao
+      changed_when: false
+
+    - name: Confere o Docker Compose
+      ansible.builtin.command: docker compose version --short
+      register: compose_versao
+      changed_when: false
+
+    - name: Resultado
+      ansible.builtin.debug:
+        msg:
+          - "Docker {{ docker_versao.stdout }} e Docker Compose {{ compose_versao.stdout }} prontos."
+          - "{{ 'O usuário ' ~ usuario ~ ' entrou agora no grupo docker: saia e entre de novo na sessão (ou rode: newgrp docker).' if grupo_docker is changed else 'Usuário ' ~ usuario ~ ' já está no grupo docker.' }}"

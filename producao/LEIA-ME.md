@@ -8,15 +8,17 @@ Templates, dashboards e equipamentos você importa e cadastra pela tela, como na
 
 ## 1. O servidor
 
-* Ubuntu Server 24.04 (ou outro Linux com Docker), com acesso à rede de gerência dos equipamentos.
+* Ubuntu Server 24.04 **zerado** (VM ou VPS só com o sistema: nada de outro Zabbix, Grafana, banco ou servidor web),
+  com acesso à rede de gerência dos equipamentos.
 * Até ~500 equipamentos: 4 vCPU, 8 GB de RAM e 100 GB de disco SSD. Mais que isso: aumente RAM e disco.
-* Docker Engine e Docker Compose instalados (mesmo passo a passo do `README.md` do repositório).
+* Docker Engine e Docker Compose: o `./lab.sh instalar` instala e confere tudo (veja o passo 2).
 
 ## 2. Instalar
 
 ```bash
 git clone https://github.com/josezipf/kit-noc-link.git
 cd kit-noc-link
+./lab.sh instalar          # Docker + Compose via Ansible (saia e entre de novo se ele pedir)
 ./producao/producao.sh up
 ```
 

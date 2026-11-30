@@ -152,11 +152,94 @@ def dexec(service, *cmd, check=False, timeout=20):
 
 def require_docker():
     if not shutil.which("docker"):
-        raise LabError("Docker não encontrado. Instale o Docker Engine e o plugin Docker Compose.")
+        raise LabError("Docker não encontrado. Rode ./lab.sh instalar (Ubuntu 24.04 zerado).")
     if run(["docker", "info"], capture=True, check=False).returncode:
-        raise LabError("Sem acesso ao Docker. Inicie o serviço e use um usuário do grupo docker.")
+        raise LabError("Sem acesso ao Docker. Se acabou de rodar ./lab.sh instalar, saia e entre de novo na sessão "
+                       "(ou rode: newgrp docker). Senão, rode ./lab.sh instalar.")
     if run(["docker", "compose", "version"], capture=True, check=False).returncode:
-        raise LabError("O plugin Docker Compose não está instalado (comando docker compose).")
+        raise LabError("O plugin Docker Compose não está instalado. Rode ./lab.sh instalar.")
+
+
+PORTAS_KIT = {3000: "Grafana da produção", 3300: "Grafana do lab", 8080: "Zabbix da produção",
+              8280: "Zabbix do lab", 10051: "Zabbix server da produção"}
+PACOTES_QUE_CONFLITAM = ("zabbix-server-mysql", "zabbix-server-pgsql", "zabbix-agent", "zabbix-agent2", "grafana",
+                         "apache2", "nginx", "mysql-server", "mariadb-server", "postgresql")
+
+
+def checa_maquina_zerada():
+    """Avisos (não erros) de uma máquina que não está zerada ou que está pequena para o kit."""
+    avisos = []
+    do_kit = set()  # portas publicadas pelos próprios containers do kit (rodar o instalar de novo não é problema)
+    if shutil.which("docker"):
+        for projeto in (PROJECT, "nototi-producao"):
+            r = run(["docker", "ps", "--filter", f"label=com.docker.compose.project={projeto}", "--format", "{{.Ports}}"],
+                    capture=True, check=False)
+            do_kit |= {int(p) for p in re.findall(r":(\d+)->", r.stdout or "")}
+    r = run(["ss", "-ltnH"], capture=True, check=False)
+    for linha in (r.stdout or "").splitlines():
+        partes = linha.split()
+        porta = partes[3].rsplit(":", 1)[-1] if len(partes) > 3 else ""
+        if porta.isdigit() and int(porta) in PORTAS_KIT and int(porta) not in do_kit:
+            avisos.append(f"a porta {porta} já está em uso (o kit usa para o {PORTAS_KIT[int(porta)]})")
+    r = run(["dpkg-query", "-W", "-f", "${Package} ${Status}\n"], capture=True, check=False)
+    instalados = {l.split()[0] for l in (r.stdout or "").splitlines() if l.endswith("install ok installed")}
+    for pacote in PACOTES_QUE_CONFLITAM:
+        if pacote in instalados:
+            avisos.append(f"o pacote {pacote} já está instalado")
+    mem_gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3
+    if mem_gb < 7.5:
+        avisos.append(f"memória de {mem_gb:.1f} GB (recomendado: 8 GB)")
+    if (os.cpu_count() or 1) < 4:
+        avisos.append(f"{os.cpu_count()} processador(es) (recomendado: 4)")
+    livre_gb = shutil.disk_usage(ROOT).free / 1024 ** 3
+    if livre_gb < 15:
+        avisos.append(f"{livre_gb:.0f} GB livres no disco (recomendado: 15 GB)")
+    return avisos
+
+
+def cmd_instalar(args):
+    """Prepara um Ubuntu 24.04 zerado: instala o Ansible (se faltar) e roda ansible/docker.yml."""
+    osr = {}
+    with contextlib.suppress(OSError):
+        osr = dict(l.split("=", 1) for l in Path("/etc/os-release").read_text().splitlines() if "=" in l)
+    sistema = f"{osr.get('NAME', 'desconhecido').strip(chr(34))} {osr.get('VERSION_ID', '').strip(chr(34))}".strip()
+    if osr.get("ID") != "ubuntu" or osr.get("VERSION_ID", "").strip('"') != "24.04":
+        raise LabError(f"O Kit NOC precisa de um Linux Ubuntu 24.04 zerado (VM ou VPS) e este sistema é {sistema}. "
+                       "Instale o Ubuntu 24.04 numa VM ou contrate uma VPS com ele e rode este comando lá.")
+    usuario = os.environ.get("SUDO_USER") or os.environ.get("USER") or "root"
+    if usuario == "root":
+        raise LabError("Rode com o seu usuário (sem sudo): ./lab.sh instalar. A senha do sudo é pedida quando precisar.")
+    say(f"Sistema: {sistema}. Conferindo se a máquina está zerada...")
+    avisos = checa_maquina_zerada()
+    if avisos:
+        say("\nATENÇÃO: o Kit NOC precisa de uma VM ou VPS zerada, só com o Ubuntu 24.04.")
+        say("Outro serviço na mesma máquina disputa porta, memória e disco com o monitoramento.")
+        for aviso in avisos:
+            say(f"  - {aviso}")
+        if not args.sim:
+            resposta = input("\nContinuar mesmo assim? [s/N] ").strip().lower()
+            if resposta not in ("s", "sim"):
+                raise LabError("Instalação cancelada. Use uma máquina zerada com Ubuntu 24.04.")
+    else:
+        say("  OK  máquina zerada.")
+    env = ["env", "ANSIBLE_NOCOWS=1", "ANSIBLE_LOCALHOST_WARNING=False", "ANSIBLE_INVENTORY_UNPARSED_WARNING=False",
+           "ANSIBLE_RETRY_FILES_ENABLED=False", "ANSIBLE_DEPRECATION_WARNINGS=False"]
+    if not shutil.which("ansible-playbook"):
+        say("\nInstalando o Ansible (ansible-core, do repositório do Ubuntu). O sudo vai pedir a sua senha.")
+        run(["sudo", "apt-get", "update", "-qq"], capture=True)
+        run(["sudo", *env, "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-qq", "ansible-core"], capture=True)
+        say("  OK  Ansible instalado.")
+    say("\nRodando o playbook ansible/docker.yml (pode rodar de novo quando quiser: só muda o que faltar).")
+    r = run(["sudo", *env, "ansible-playbook", "-i", "localhost,", "-c", "local", "ansible/docker.yml",
+             "-e", f"usuario={usuario}"], check=False)
+    if r.returncode:
+        raise LabError("O playbook parou. Leia a mensagem acima.")
+    no_grupo = run(["id", "-nG"], capture=True, check=False).stdout.split()
+    say("")
+    if "docker" not in no_grupo:
+        say("Pronto. Saia e entre de novo na sessão (ou rode: newgrp docker) e depois: ./lab.sh up --msp")
+    else:
+        say("Pronto. Agora: ./lab.sh up --msp")
 
 
 def read_env():
@@ -1314,6 +1397,9 @@ def cmd_snmpwalk(args):
 def main():
     parser = argparse.ArgumentParser(prog="lab.sh", description="Lab NOTO TI - dashboards de links (Kit NOC e Kit Provedor)")
     sub = parser.add_subparsers(dest="command", required=True)
+    inst = sub.add_parser("instalar", help="prepara um Ubuntu 24.04 zerado: Docker + Compose via Ansible (idempotente)")
+    inst.add_argument("--sim", action="store_true", help="não pergunta nada (continua mesmo com avisos)")
+    inst.set_defaults(func=cmd_instalar)
     up = sub.add_parser("up", help="sobe tudo e cadastra no Zabbix")
     up.add_argument("--msp", action="store_true", help="instala o Kit NOC (links de internet MSP)")
     up.add_argument("--provedor", action="store_true", help="instala o Kit Provedor (topologia de provedor com os templates NOTO)")
