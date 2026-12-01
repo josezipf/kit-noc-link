@@ -420,7 +420,7 @@ def cmd_up(args):
     mostra_acesso(env)
     diz()
     diz("Pronto: Zabbix e Grafana zerados e ligados. Próximos passos: importe os templates no Zabbix")
-    diz("(Coleta de dados → Templates → Importar) e os dashboards no Grafana (Dashboards → New → Import).")
+    diz("(Dados coletados → Templates → Importar) e os dashboards no Grafana (Dashboards → New → Import).")
     diz("Faça backup com ./producao/producao.sh backup (e guarde o arquivo fora deste servidor).")
 
 

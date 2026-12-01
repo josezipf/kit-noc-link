@@ -1356,7 +1356,7 @@ def cmd_producao(args):
         say("Zabbix de produção desligado da rede do lab. Os hosts do lab cadastrados nele vão ficar sem resposta.")
         return
     say("Zabbix de produção ligado à rede do lab: ele já alcança os equipamentos abaixo (ping e SNMP).")
-    say("Cadastre na produção como se fossem equipamentos reais (Coleta de dados → Hosts → Criar host).")
+    say("Cadastre na produção como se fossem equipamentos reais (Dados coletados → Hosts → Criar host).")
     say(f"Community SNMP de todos: {env['LAB_SNMP_COMMUNITY']}")
     if "msp" in kits:
         say()

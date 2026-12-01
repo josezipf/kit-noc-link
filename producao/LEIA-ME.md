@@ -34,7 +34,7 @@ Pode rodar o `up` de novo quando quiser: ele não apaga nem desfaz nada.
 
 ## 3. Importar templates e dashboards
 
-**Templates (Zabbix):** *Coleta de dados → Templates → Importar*. Deixe marcadas as opções **Criar novo**,
+**Templates (Zabbix):** *Dados coletados → Templates → Importar*. Deixe marcadas as opções **Criar novo**,
 **Atualizar existente** e **Excluir ausentes**.
 * **Kit Provedor:** `Templates/TODOS - Kit Provedor.yaml` (todos de uma vez).
 * **Kit NOC:** `msp/templates/template_internet_vpn.yaml` (NOTO - LINK INTERNET e NOTO - VPN).
@@ -57,7 +57,7 @@ têm as mesmas chaves e não podem ficar juntos.
 
 ## 4. Cadastrar os equipamentos reais
 
-No Zabbix: *Coleta de dados → Hosts → Criar host*. Preencha:
+No Zabbix: *Dados coletados → Hosts → Criar host*. Preencha:
 
 * **Nome**: o nome do equipamento (aparece nos alertas e dashboards).
 * **Grupo**: crie os seus (ex.: `Provedor/Rede`, `Provedor/OLTs`, `MSP/Links de internet`).
