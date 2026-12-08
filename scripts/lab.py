@@ -44,7 +44,7 @@ TPL_PROV = {"snmp": "NOTO TI - SNMP", "disp": "NOTO TI - Disponibilidade", "ifs"
             "olt": "NOTO TI - OLT Lab", "linux": "NOTO TI - Linux agente", "zabbix": "NOTO TI - Saude do Zabbix server"}
 TEMPLATES_POR_PAPEL = {"borda": ["snmp", "ifs", "bgp"], "concentrador": ["snmp", "ifs"], "switch": ["snmp", "ifs"],
                        "olt": ["snmp", "olt", "ifs"]}
-TPL_LINK_MD5 = "75a6c0f0af7cd15530cf340ddd9ba304"
+TPL_LINK_SHA256 = "5a4ab06c90fccba143fe80c5bff1991bba6b0d29af24a71751a185a5d997c1cf"
 
 
 class LabError(RuntimeError):
@@ -431,7 +431,7 @@ def wait_for_api(env):
 def import_templates(api, kits):
     if "msp" in kits:
         link_file = ROOT / TEMPLATE_FILES["msp"]
-        if hashlib.md5(link_file.read_bytes()).hexdigest() != TPL_LINK_MD5:
+        if hashlib.sha256(link_file.read_bytes()).hexdigest() != TPL_LINK_SHA256:
             raise LabError(f"{link_file.name} foi alterado. O lab usa o template NOTO - LINK INTERNET original, sem mudanças.")
     rules = {"template_groups": {"createMissing": True, "updateExisting": True},
              "templates": {"createMissing": True, "updateExisting": True},

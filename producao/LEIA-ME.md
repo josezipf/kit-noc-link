@@ -87,10 +87,10 @@ Os OIDs de fabricante vêm dos templates originais. Se algum item ficar "sem sup
 | Comando | O que faz |
 |---|---|
 | `./producao/producao.sh importar --provedor --msp` | atalho opcional: importa templates e dashboards dos pacotes |
-| `./producao/producao.sh status` | containers, hosts, alertas, Grafana e último backup |
+| `./producao/producao.sh status` | containers, hosts, alertas, Grafana e último backup (sem mostrar senhas) |
 | `./producao/producao.sh creds` | endereços e senhas |
-| `./producao/producao.sh backup` | backup do Zabbix e do Grafana em `producao/backups/` |
-| `./producao/producao.sh update` | faz backup e atualiza (sempre dentro do Zabbix 7.0 LTS) |
+| `./producao/producao.sh backup` | backup do Zabbix e do Grafana em `producao/backups/` (`--cifrar`: com senha, AES-256) |
+| `./producao/producao.sh update` | faz backup e sobe as versões fixas testadas (Zabbix 7.0 LTS e Grafana 12.4) |
 | `./producao/producao.sh logs zabbix-server` | logs de um serviço (`db`, `zabbix-server`, `zabbix-web`, `grafana`) |
 | `./producao/producao.sh down` | para tudo (os dados ficam; `up` volta) |
 | `./producao/producao.sh restore <arquivo>` | volta um backup. **Substitui tudo: pede confirmação** |
@@ -99,7 +99,8 @@ Os OIDs de fabricante vêm dos templates originais. Se algum item ficar "sem sup
 **Backup:**
 * Faça pelo menos 1 por semana. Pode agendar no cron:
   `0 3 * * 0 cd /caminho/kit-noc-link && ./producao/producao.sh backup`.
-* Copie o arquivo para **fora do servidor**. Ele contém as senhas, então guarde com cuidado.
+* Copie o arquivo para **fora do servidor**. Ele contém as senhas e as communities: para guardar fora, use
+  `./producao/producao.sh backup --cifrar` (pede uma senha; sem ela não há como restaurar). O `restore` reconhece o `.enc`.
 
 **Restore e destroy** apagam dados que não têm volta. Os dois avisam e só continuam se você digitar `APAGAR`.
 
@@ -111,7 +112,16 @@ Os OIDs de fabricante vêm dos templates originais. Se algum item ficar "sem sup
 * **Rede interna dos containers:** `198.18.250.0/24`. Se colidir com alguma rede sua, apague a instalação ainda
   vazia e rode `PROD_REDE=10.99.99.0/24 ./producao/producao.sh up` (escolha uma faixa livre).
 * **O Grafana lê o Zabbix com o usuário `grafana`.** Ele só pode consultar (nada de alterar) e enxerga todos os
-  grupos, inclusive os que você criar depois. Ele não entra na tela do Zabbix.
+  grupos, inclusive os que você criar depois. Ele não entra na tela do Zabbix e só usa os métodos de telemetria
+  (hosts, itens, histórico, problemas): não lê tipos de mídia, usuários, scripts nem configurações.
+* **Papel Editor no Grafana:** os dashboards do kit usam HTML/JavaScript (painel Business Text), por isso a
+  sanitização de HTML fica desligada. Dê Editor só a quem você confia; operador de NOC e TV de parede ficam como Viewer.
+* **Banco isolado:** o PostgreSQL fica numa rede interna, sem saída para a internet; só o Zabbix chega nele.
+* **Versões fixas:** Zabbix 7.0.32, Grafana 12.4.17 e PostgreSQL 16.16, testados com os dashboards. O `update` troca
+  para as versões fixas do kit (não segue "latest").
+* **Community SNMP:** sem `--community`, a macro global é criada com um valor aleatório (nunca `public`); ponha a
+  community real com `importar --community X`. A macro fica secreta no Zabbix.
+* **Senhas do Zabbix:** a política exige 12 caracteres ou mais, com maiúscula, minúscula, número e símbolo.
 * **Host "Zabbix server":**
   * Sai o template "Linux by Zabbix agent": o container não tem agente, e ele só daria alerta falso.
   * Alguns itens ficam "sem suporte" por padrão (VMware, Java, IPMI, relatórios). É normal: esses processos vêm desligados.

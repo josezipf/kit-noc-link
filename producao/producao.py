@@ -38,7 +38,7 @@ KITS = ("msp", "provedor")
 NOME_KIT = {"msp": "Kit NOC (MSP)", "provedor": "Kit Provedor"}
 
 TPL_MSP = RAIZ / "msp" / "templates" / "template_internet_vpn.yaml"     # NOTO - LINK INTERNET e NOTO - VPN (originais)
-TPL_MSP_MD5 = "75a6c0f0af7cd15530cf340ddd9ba304"
+TPL_MSP_SHA256 = "5a4ab06c90fccba143fe80c5bff1991bba6b0d29af24a71751a185a5d997c1cf"
 TPL_PROVEDOR = RAIZ / "Templates" / "TODOS - Kit Provedor.yaml"         # pacote do Kit Provedor (entregue à parte)
 DASHBOARDS = RAIZ / "Dashboards"                                        # pacote de dashboards (entregue à parte)
 PREFIXO_DASH = {"msp": "Kit NOC", "provedor": "Kit Provedor"}
@@ -50,6 +50,15 @@ GRAFANA_GRUPO = "NOTO TI - Grafana (somente leitura)"
 GRAFANA_PAPEL = "NOTO TI - Grafana (somente leitura)"
 TPL_SAUDE_NOTO = "NOTO TI - Saude do Zabbix server"
 CONFIRMA = "APAGAR"
+# versões testadas com os dashboards; para atualizar, troque aqui e rode ./producao.sh update
+ZABBIX_TAG = "alpine-7.0.32"
+GRAFANA_TAG = "12.4.17"
+TAGS_ANTIGAS = {"PROD_ZABBIX_TAG": {"alpine-7.0-latest"}, "PROD_GRAFANA_TAG": {"12.3.0"}}
+# métodos que o datasource Zabbix do Grafana usa: só leitura de telemetria (sem mediatype.get, user.get,
+# script.get, settings.get... que exporiam tokens de webhook, usuários e configurações)
+GRAFANA_METODOS = ["hostgroup.get", "host.get", "item.get", "history.get", "trend.get",
+                   "trigger.get", "problem.get", "event.get", "alert.get", "service.get", "sla.get", "sla.getsli",
+                   "usermacro.get", "valuemap.get", "proxy.get", "template.get"]
 
 
 class Erro(RuntimeError):
@@ -62,9 +71,11 @@ def diz(texto=""):
 
 # ---------------------------------------------------------------- docker / .env
 
-def roda(args, capturar=False, checar=True, entrada=None, saida=None, timeout=None):
+def roda(args, capturar=False, checar=True, entrada=None, saida=None, timeout=None, ambiente=None):
+    """ambiente: variáveis extras só para este processo (segredos fora da linha de comando)."""
     r = subprocess.run(args, cwd=AQUI, text=saida is None and not isinstance(entrada, bytes),
-                       capture_output=capturar and saida is None, input=entrada, stdout=saida, timeout=timeout)
+                       capture_output=capturar and saida is None, input=entrada, stdout=saida, timeout=timeout,
+                       env={**os.environ, **ambiente} if ambiente else None)
     if checar and r.returncode:
         detalhe = ((r.stderr or r.stdout or "") if capturar and saida is None else "").strip()
         raise Erro(f"Falhou: {' '.join(map(str, args[:8]))}. {detalhe}")
@@ -113,9 +124,37 @@ def porta_livre(preferida):
     raise Erro(f"Nenhuma porta livre a partir de {preferida}.")
 
 
+def rede_banco_livre():
+    """Uma /29 livre em 198.19.255.0/24 (faixa de testes RFC 2544) para a rede interna do banco."""
+    import ipaddress
+    usadas = []
+    nomes = roda(["docker", "network", "ls", "-q"], capturar=True).stdout.split()
+    if nomes:
+        saida = roda(["docker", "network", "inspect", "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", *nomes],
+                     capturar=True).stdout.split()
+        usadas = [ipaddress.ip_network(x, strict=False) for x in saida if ":" not in x]
+    for rede in ipaddress.ip_network("198.19.255.0/24").subnets(new_prefix=29):
+        if not any(rede.overlaps(u) for u in usadas):
+            return str(rede)
+    raise Erro("Não achei faixa livre para a rede do banco: defina PROD_REDE_BANCO no .env.")
+
+
+def atualiza_tags(env):
+    """Instalações antigas: troca as tags flutuantes/vulneráveis do .env pelas versões fixas atuais."""
+    novas = {k: v for k, v in (("PROD_ZABBIX_TAG", ZABBIX_TAG), ("PROD_GRAFANA_TAG", GRAFANA_TAG))
+             if env.get(k) in TAGS_ANTIGAS[k]}
+    if not env.get("PROD_REDE_BANCO"):
+        novas["PROD_REDE_BANCO"] = rede_banco_livre()
+    if novas:
+        env.update(novas)
+        grava_env(env)
+        diz("Versões atualizadas no .env: " + ", ".join(f"{k}={v}" for k, v in novas.items()))
+    return env
+
+
 def inicializa():
     if ENV.exists():
-        return le_env()
+        return atualiza_tags(le_env())
     if roda(["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJETO}"], capturar=True).stdout.strip():
         raise Erro(f"Já existe uma instalação {PROJETO} sem o .env desta pasta. Restaure o .env (ou um backup) antes de continuar.")
     env = {
@@ -124,10 +163,11 @@ def inicializa():
         "PROD_GRAFANA_PORT": str(porta_livre(int(os.environ.get("PROD_GRAFANA_PORT", "3000")))),
         "PROD_ZBX_SERVER_PORT": os.environ.get("PROD_ZBX_SERVER_PORT", "10051"),
         "PROD_REDE": os.environ.get("PROD_REDE", "198.18.250.0/24"),
+        "PROD_REDE_BANCO": os.environ.get("PROD_REDE_BANCO") or rede_banco_livre(),
         "PROD_TZ": os.environ.get("PROD_TZ", "America/Sao_Paulo"),
         "PROD_NOME": os.environ.get("PROD_NOME", "NOTO TI - Monitoramento"),
-        "PROD_ZABBIX_TAG": "alpine-7.0-latest",
-        "PROD_GRAFANA_TAG": "12.3.0",
+        "PROD_ZABBIX_TAG": ZABBIX_TAG,
+        "PROD_GRAFANA_TAG": GRAFANA_TAG,
         "PROD_DB_PASSWORD": secrets.token_hex(24),
         "PROD_ADMIN_PASSWORD": "Noto7!" + secrets.token_urlsafe(14),
         "PROD_GRAFANA_PASSWORD": "Noto7!" + secrets.token_urlsafe(14),
@@ -256,7 +296,7 @@ def verifica_arquivos(kits):
     if "msp" in kits:
         if not TPL_MSP.exists():
             raise Erro(f"Não achei {TPL_MSP.relative_to(RAIZ)}. Use a pasta completa do repositório kit-noc-link.")
-        if hashlib.md5(TPL_MSP.read_bytes()).hexdigest() != TPL_MSP_MD5:
+        if hashlib.sha256(TPL_MSP.read_bytes()).hexdigest() != TPL_MSP_SHA256:
             raise Erro(f"{TPL_MSP.name} foi alterado. Use o arquivo original do kit.")
     if "provedor" in kits and not TPL_PROVEDOR.exists():
         raise Erro(f"Não achei {TPL_PROVEDOR.relative_to(RAIZ)}. Descompacte o pacote do Kit Provedor em {RAIZ} "
@@ -287,13 +327,16 @@ def configura_kits(api, kits, community):
 
     macro = api.call("usermacro.get", {"globalmacro": True, "output": ["globalmacroid", "value"], "filter": {"macro": "{$SNMP_COMMUNITY}"}})
     if not macro:
-        api.call("usermacro.createglobal", {"macro": "{$SNMP_COMMUNITY}", "value": community or "public",
+        # sem --community: valor aleatório (nunca "public"), e o aviso para pôr a community real dos equipamentos
+        valor = community or "noc" + secrets.token_hex(12)
+        api.call("usermacro.createglobal", {"macro": "{$SNMP_COMMUNITY}", "value": valor, "type": 1,
                                             "description": "Community SNMP dos equipamentos (os templates NOTO TI usam esta macro)."})
-        diz(f"  OK  macro global {{$SNMP_COMMUNITY}} = {community or 'public'}"
-            + ("" if community else "  <- troque em Administração → Macros (ou importar --community X)"))
+        diz("  OK  macro global {$SNMP_COMMUNITY} criada (secreta)"
+            + ("" if community else ". ATENÇÃO: ela foi gerada aleatória; ponha a community real dos equipamentos com "
+               "./producao.sh importar --community X (ou em Administração → Macros)"))
     elif community and macro[0]["value"] != community:
-        api.call("usermacro.updateglobal", {"globalmacroid": macro[0]["globalmacroid"], "value": community})
-        diz(f"  OK  macro global {{$SNMP_COMMUNITY}} atualizada para {community}")
+        api.call("usermacro.updateglobal", {"globalmacroid": macro[0]["globalmacroid"], "value": community, "type": 1})
+        diz("  OK  macro global {$SNMP_COMMUNITY} atualizada (secreta)")
     if "provedor" in kits:
         ajusta_zabbix_server(api, usar_noto=True)
 
@@ -301,9 +344,10 @@ def configura_kits(api, kits, community):
 def configura_base(api, env):
     """Instalação zerada e pronta: usuário de leitura do Grafana e o host "Zabbix server" sem alerta falso."""
     # Grafana: usuário só de leitura pela API. Papel do tipo Super admin (enxerga todos os grupos, inclusive os que
-    # você criar depois) mas limitado a métodos *.get e sem acesso à tela do Zabbix.
+    # você criar depois), sem acesso à tela do Zabbix e limitado à lista fechada GRAFANA_METODOS: nada de
+    # mediatype.get, user.get, script.get ou settings.get (um Viewer do Grafana leria tokens pelo proxy do plugin).
     regras = {"ui.default_access": 0, "modules.default_access": 0, "actions.default_access": 0,
-              "api.access": 1, "api.mode": 1, "api": ["*.get"]}
+              "api.access": 1, "api.mode": 1, "api": GRAFANA_METODOS}
     papel = api.um("role.get", {"name": [GRAFANA_PAPEL]}, "roleid")
     if papel:
         api.call("role.update", {"roleid": papel, "rules": regras})
@@ -319,6 +363,9 @@ def configura_base(api, env):
     else:
         api.call("user.create", dados)
     diz("  OK  usuário 'grafana' no Zabbix (somente leitura, usado pelo datasource do Grafana)")
+    # senhas novas no Zabbix: no mínimo 12 caracteres, com maiúscula, minúscula, número e símbolo, e não óbvias
+    api.call("authentication.update", {"passwd_min_length": 12, "passwd_check_rules": 15})
+    diz("  OK  política de senha do Zabbix: mínimo 12 caracteres, com letras, números e símbolos")
 
     ajusta_zabbix_server(api, usar_noto=False)
 
@@ -397,11 +444,13 @@ def teste_datasource(env):
 
 # ---------------------------------------------------------------- comandos
 
-def mostra_acesso(env):
+def mostra_acesso(env, senhas=False):
     host = ip_da_maquina() if env.get("PROD_BIND", "0.0.0.0") == "0.0.0.0" else endereco_local(env)
+    zs = f"   senha {env['PROD_ADMIN_PASSWORD']}" if senhas else ""
+    gs = f"   senha {env['PROD_GRAFANA_PASSWORD']}" if senhas else ""
     diz()
-    diz(f"Zabbix : http://{host}:{env['PROD_ZBX_PORT']}   usuário Admin   senha {env['PROD_ADMIN_PASSWORD']}")
-    diz(f"Grafana: http://{host}:{env['PROD_GRAFANA_PORT']}   usuário admin   senha {env['PROD_GRAFANA_PASSWORD']}")
+    diz(f"Zabbix : http://{host}:{env['PROD_ZBX_PORT']}   usuário Admin{zs}")
+    diz(f"Grafana: http://{host}:{env['PROD_GRAFANA_PORT']}   usuário admin{gs}")
     diz(f"Agentes ativos e proxies: {host}:{env['PROD_ZBX_SERVER_PORT']}")
 
 
@@ -417,7 +466,7 @@ def cmd_up(args):
     espera_grafana(env)
     ok, msg = teste_datasource(env)
     diz(f"  {'OK ' if ok else 'ERRO'} datasource Zabbix {'conectado' if ok else '- ' + msg}")
-    mostra_acesso(env)
+    mostra_acesso(env, senhas=True)
     diz()
     diz("Pronto: Zabbix e Grafana zerados e ligados. Próximos passos: importe os templates no Zabbix")
     diz("(Dados coletados → Templates → Importar) e os dashboards no Grafana (Dashboards → New → Import).")
@@ -464,10 +513,11 @@ def cmd_status(args):
     ultimos = sorted(BACKUPS.glob("*.tar.gz")) if BACKUPS.exists() else []
     diz(f"Último backup: {ultimos[-1].name if ultimos else 'nenhum (rode ./producao.sh backup)'}")
     mostra_acesso(env)
+    diz("(senhas: ./producao.sh creds)")
 
 
 def cmd_creds(args):
-    mostra_acesso(le_env())
+    mostra_acesso(le_env(), senhas=True)
 
 
 def cmd_logs(args):
@@ -504,10 +554,35 @@ def faz_backup(env, rotulo=""):
     return nome
 
 
+def senha_backup(confirmar):
+    import getpass
+    senha = getpass.getpass("Senha do backup: ")
+    if confirmar and senha != getpass.getpass("Repita a senha: "):
+        raise Erro("As senhas não conferem.")
+    if confirmar and len(senha) < 12:
+        raise Erro("Use uma senha de backup com 12 caracteres ou mais.")
+    return senha
+
+
+def openssl(*args, senha):
+    """AES-256 com PBKDF2; a senha vai pelo ambiente (-pass env:), nunca pela linha de comando."""
+    if not shutil.which("openssl"):
+        raise Erro("Instale o openssl para cifrar/decifrar backups (sudo apt install openssl).")
+    roda(["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", *args, "-pass", "env:NOTO_BACKUP_SENHA"],
+         ambiente={"NOTO_BACKUP_SENHA": senha})
+
+
 def cmd_backup(args):
     env = le_env()
     exige_docker()
-    faz_backup(env)
+    senha = senha_backup(confirmar=True) if args.cifrar else None
+    nome = faz_backup(env)
+    if senha:
+        cifrado = nome.with_name(nome.name + ".enc")
+        openssl("-salt", "-in", str(nome), "-out", str(cifrado), senha=senha)
+        os.chmod(cifrado, 0o600)
+        nome.unlink()
+        diz(f"Cifrado: {cifrado.relative_to(AQUI)}. Sem a senha não há como restaurar: guarde-a separada do arquivo.")
 
 
 def cmd_restore(args):
@@ -516,6 +591,19 @@ def cmd_restore(args):
     arq = Path(args.arquivo).expanduser().resolve()
     if not arq.is_file():
         raise Erro(f"Arquivo não encontrado: {args.arquivo}")
+    if arq.suffix == ".enc":       # backup cifrado com ./producao.sh backup --cifrar
+        BACKUPS.mkdir(mode=0o700, exist_ok=True)
+        claro = BACKUPS / (arq.stem + ".decifrado")
+        try:
+            openssl("-d", "-in", str(arq), "-out", str(claro), senha=senha_backup(confirmar=False))
+        except Erro as e:
+            claro.unlink(missing_ok=True)
+            raise Erro("Não consegui decifrar o backup (senha errada ou arquivo corrompido).") from e
+        os.chmod(claro, 0o600)
+        try:
+            return cmd_restore(type(args)(arquivo=str(claro)))
+        finally:
+            claro.unlink(missing_ok=True)
     with tarfile.open(arq) as t:
         nomes = set(t.getnames())
     if not {"zabbix.dump", "grafana.tar.gz", "env"} <= nomes:
@@ -525,9 +613,14 @@ def cmd_restore(args):
     with tempfile.TemporaryDirectory(dir=AQUI) as tmp:
         tmp = Path(tmp)
         with tarfile.open(arq) as t:
+            # só arquivos comuns, sem caminho absoluto, sem "..", sem links: nada escreve fora da pasta temporária
+            for m in t.getmembers():
+                alvo = (tmp / m.name).resolve()
+                if not m.isfile() or m.name.startswith("/") or ".." in Path(m.name).parts or alvo.parent != tmp.resolve():
+                    raise Erro(f"Entrada insegura no backup, restore cancelado: {m.name}")
             try:
                 t.extractall(tmp, filter="data")
-            except TypeError:          # Python < 3.12
+            except TypeError:          # Python < 3.12: as entradas já foram conferidas acima
                 t.extractall(tmp)
         diz("Parando Zabbix e Grafana...")
         compose("stop", "zabbix-server", "zabbix-web", "grafana")
@@ -552,7 +645,7 @@ def cmd_restore(args):
     espera_zabbix(env)
     espera_grafana(env)
     diz("Restore concluído. As senhas de acesso agora são as do backup:")
-    mostra_acesso(env)
+    mostra_acesso(env, senhas=True)
 
 
 def cmd_update(args):
@@ -560,7 +653,8 @@ def cmd_update(args):
     exige_docker()
     diz("Backup antes de atualizar:")
     faz_backup(env, "-antes-update")
-    diz("Baixando as versões novas (Zabbix 7.0 LTS e Grafana fixos nesta série)...")
+    atualiza_tags(env)
+    diz(f"Baixando as versões fixas (Zabbix {env['PROD_ZABBIX_TAG']}, Grafana {env['PROD_GRAFANA_TAG']})...")
     compose("pull")
     compose("up", "-d", "--remove-orphans")
     _, versao = espera_zabbix(env)
@@ -593,7 +687,9 @@ def main():
     lg = sub.add_parser("logs", help="logs: logs [db|zabbix-server|zabbix-web|grafana]")
     lg.add_argument("servico", nargs="?")
     lg.set_defaults(func=cmd_logs)
-    sub.add_parser("backup", help="backup do Zabbix e do Grafana em producao/backups/").set_defaults(func=cmd_backup)
+    bk = sub.add_parser("backup", help="backup do Zabbix e do Grafana em producao/backups/")
+    bk.add_argument("--cifrar", action="store_true", help="criptografa com senha (AES-256): use para guardar fora do servidor")
+    bk.set_defaults(func=cmd_backup)
     rs = sub.add_parser("restore", help="restaura um backup (pede confirmação)")
     rs.add_argument("arquivo")
     rs.set_defaults(func=cmd_restore)

@@ -6,7 +6,7 @@ datasources:
     access: proxy
     url: http://zabbix-web:8080/api_jsonrpc.php
     isDefault: true
-    editable: true
+    editable: false                # provisionado: ninguém altera usuário/URL pela tela
     jsonData:
       authType: userLogin
       username: grafana
